@@ -5,7 +5,7 @@ import { InfoAction } from "./actions/info";
 import { EnterAction, EscAction, ItermAction, ModeAction, NavAction, SetupAction, ViewAction } from "./actions/static";
 import { TabAction } from "./actions/tab";
 import { UsageAction } from "./actions/usage";
-import { requestReusableAuth } from "./iterm";
+import { hasReusableAuth, requestReusableAuth } from "./iterm";
 import { store, type Slot } from "./state";
 import { autoSwitch, switchTo, VIEWS, type View } from "./views";
 
@@ -66,8 +66,24 @@ store.on("tick", repaint);
 // El cambio de vista automático necesita que la recomendación sea estable: se reevalúa cada 5 s.
 setInterval(() => void autoSwitch(), 5000);
 
-// Deep links para scripts/tests: streamdeck://plugins/message/com.pabloalaniz.claude-iterm-deck/<cmd>
+// iTerm2 se abre / se cierra (manifest → ApplicationsToMonitor): mientras está cerrado no se lo
+// consulta cada 2 s, y al volver se pide de nuevo la cookie reutilizable.
+const ITERM_BUNDLE_ID = "com.googlecode.iterm2";
+streamDeck.system.onApplicationDidLaunch((ev) => {
+  if (ev.application.toLowerCase() !== ITERM_BUNDLE_ID) return;
+  streamDeck.logger.info("iTerm2 abierto");
+  store.setItermRunning(true);
+  if (!hasReusableAuth()) void requestReusableAuth();
+});
+streamDeck.system.onApplicationDidTerminate((ev) => {
+  if (ev.application.toLowerCase() !== ITERM_BUNDLE_ID) return;
+  streamDeck.logger.info("iTerm2 cerrado");
+  store.setItermRunning(false);
+});
+
+// Deep links para scripts/tests: streamdeck://plugins/message/com.pabloalaniz.claude-iterm-deck/<cmd>?streamdeck=hidden
 //   switch/<focus|standard|dense>  select/<n>  refresh
+//   (`?streamdeck=hidden` = deep link pasivo: no trae la app de Stream Deck al frente)
 streamDeck.system.onDidReceiveDeepLink(async (ev) => {
   const [cmd, arg] = ev.url.path.replace(/^\//, "").split("/");
   streamDeck.logger.info(`deep link: ${cmd} ${arg ?? ""}`);

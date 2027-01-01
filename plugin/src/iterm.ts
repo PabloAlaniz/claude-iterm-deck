@@ -65,6 +65,11 @@ export function requestReusableAuth(): Promise<void> {
   return reusableAttempt;
 }
 
+/** true si ya hay una cookie reutilizable aprobada (no hace falta volver a pedirla). */
+export function hasReusableAuth(): boolean {
+  return reusable !== undefined;
+}
+
 async function singleUseAuth(): Promise<Auth> {
   return parseAuth(await osascript(COOKIE_SCRIPT));
 }

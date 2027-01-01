@@ -53,11 +53,25 @@ class StateStore extends EventEmitter {
   private pendingRefresh = false;
   private overrides = new Map<string, Override>();
   private lastGood?: { at: number; sessions: Awaited<ReturnType<typeof listSessions>>; processes: ClaudeProcess[] };
+  /** false sólo después de que Stream Deck avisa que iTerm2 se cerró (`ApplicationsToMonitor`). */
+  private itermRunning = true;
+
+  /** iTerm2 se abrió o se cerró: mientras está cerrado no se lo consulta (ni se lo relanza). */
+  setItermRunning(running: boolean): void {
+    if (this.itermRunning === running) return;
+    this.itermRunning = running;
+    this.lastGood = undefined;
+    void this.refresh();
+  }
 
   start(): void {
     mkdirSync(STATE_DIR, { recursive: true });
     try {
-      this.watcher = watch(STATE_DIR, () => void this.refresh());
+      this.watcher = watch(STATE_DIR, (_event, filename) => {
+        // Un hook escribió estado: hay un Claude vivo en iTerm2 aunque no haya llegado el aviso de que se abrió.
+        if (!this.itermRunning && filename?.endsWith(".json") && existsSync(join(STATE_DIR, filename))) this.itermRunning = true;
+        void this.refresh();
+      });
     } catch (err) {
       log.warn(`No se pudo observar ${STATE_DIR}: ${err}`);
     }
@@ -132,6 +146,10 @@ class StateStore extends EventEmitter {
 
   private async compute(): Promise<Slot[]> {
     const now = Date.now();
+    if (!this.itermRunning) {
+      this.total = 0;
+      return [];
+    }
     let sessions: Awaited<ReturnType<typeof listSessions>>;
     let processes: ClaudeProcess[];
     try {
