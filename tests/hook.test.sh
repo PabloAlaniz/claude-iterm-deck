@@ -37,11 +37,22 @@ expect .status waiting "PermissionRequest → waiting"
 expect .kind permission "kind permission"
 expect .suggestion 'Bash(npm test:*)' "suggestion desde permission_suggestions"
 
-run '{"hook_event_name":"SubagentStart","cwd":"/x/proj"}'; run '{"hook_event_name":"TaskCreated","cwd":"/x/proj"}'
-expect .agents 2 "SubagentStart/TaskCreated suman agentes"
+run '{"hook_event_name":"Notification","notification_type":"permission_prompt","message":"Claude needs your permission to use Bash","cwd":"/x/proj"}'
+expect .detail '$ npm test' "el aviso permission_prompt no pisa el detalle del PermissionRequest"
+expect .suggestion 'Bash(npm test:*)' "ni la regla sugerida"
+
+run '{"hook_event_name":"SubagentStart","agent_id":"a1","agent_type":"Explore","model":"claude-haiku-4-5","cwd":"/x/proj"}'
+run '{"hook_event_name":"SubagentStart","agent_id":"a2","agent_type":"Plan","cwd":"/x/proj"}'
+run '{"hook_event_name":"SubagentStart","agent_id":"a2","agent_type":"Plan","cwd":"/x/proj"}'
+expect .agents 2 "SubagentStart cuenta subagentes distintos (por agent_id)"
 expect .status waiting "no cambian el status"
-run '{"hook_event_name":"SubagentStop","cwd":"/x/proj"}'
-expect .agents 1 "SubagentStop resta"
+expect .event PermissionRequest "ni el evento que lo causó"
+expect .model claude-opus-5 "el model de un subagente no pisa el de la sesión"
+run '{"hook_event_name":"TaskCreated","task_id":"1","task_subject":"x","cwd":"/x/proj"}'
+expect .agents 2 "TaskCreated (lista de tareas) no cuenta como agente"
+run '{"hook_event_name":"SubagentStop","agent_id":"a1","cwd":"/x/proj"}'
+run '{"hook_event_name":"SubagentStop","agent_id":"","agent_type":"","cwd":"/x/proj"}'
+expect .agents 1 "SubagentStop resta sólo los que había (los agentes internos no)"
 
 run '{"hook_event_name":"Notification","notification_type":"auth_success","cwd":"/x/proj"}'
 expect .status waiting "Notification irrelevante no toca el estado"
@@ -57,8 +68,45 @@ expect .kind plan "ExitPlanMode → plan"
 run '{"hook_event_name":"PostToolUseFailure","tool_name":"Bash","tool_input":{"command":"ls"},"error":"exit 1","cwd":"/x/proj"}'
 expect .status working "PostToolUseFailure → working"
 expect .error 'exit 1' "guarda error"
-run '{"hook_event_name":"StopFailure","error":"API overloaded","cwd":"/x/proj"}'
+run '{"hook_event_name":"PreToolUse","tool_name":"Read","tool_input":{"file_path":"/a/x.ts"},"effort":{"level":"high"},"model":"claude-opus-5","cwd":"/x/proj"}'
+expect .effort high "guarda effort.level"
+run '{"hook_event_name":"PostModelSwitch","from_model":"claude-opus-5","to_model":"claude-sonnet-5","source":"command","cwd":"/x/proj"}'
+expect .model claude-sonnet-5 "PostModelSwitch actualiza el modelo"
+expect .detail x.ts "sin tocar el estado"
+
+run '{"hook_event_name":"PreCompact","trigger":"auto","cwd":"/x/proj"}'
+expect .compacting true "PreCompact marca compacting"
+expect .status working "y conserva el status"
+run '{"hook_event_name":"SessionStart","source":"compact","cwd":"/x/proj"}'
+expect .status working "SessionStart source=compact no pasa a idle a mitad de un turno"
+run '{"hook_event_name":"PostCompact","trigger":"auto","cwd":"/x/proj"}'
+expect .compacting false "PostCompact lo desmarca"
+
+run '{"hook_event_name":"PermissionRequest","tool_name":"Edit","tool_input":{"file_path":"/a/b/foo.ts"},"permission_suggestions":[{"type":"setMode","mode":"acceptEdits","destination":"session"}],"cwd":"/x/proj"}'
+expect .suggestion 'modo acceptEdits' "suggestion de tipo setMode"
+
+run '{"hook_event_name":"StopFailure","error":"rate_limit","error_details":"429 Too Many Requests","last_assistant_message":"API Error: Rate limit reached","cwd":"/x/proj"}'
 expect .status error "StopFailure → error"
+expect .error rate_limit "error = tipo de error"
+expect .detail 'API Error: Rate limit reached' "detalle = texto del error"
+
+run '{"hook_event_name":"UserPromptSubmit","session_title":"mi sesión","cwd":"/x/proj"}'
+expect .title 'mi sesión' "guarda session_title"
+run '{"hook_event_name":"Interrupt","source":"user","reason":"stop","cwd":"/x/proj"}'
+expect .status idle "Interrupt → idle (Stop no corre al interrumpir)"
+expect .event Interrupt "guarda el evento Interrupt"
+
+run '{"hook_event_name":"SubagentStart","agent_id":"b1","cwd":"/x/proj"}'
+run '{"hook_event_name":"Stop","background_tasks":[{"id":"t1","type":"subagent","status":"running"},{"id":"t2","type":"shell","status":"running"}],"cwd":"/x/proj"}'
+expect .status idle "Stop → idle"
+expect .background 2 "Stop cuenta las tareas en segundo plano"
+expect .agents 1 "y conserva los subagentes que siguen corriendo"
+run '{"hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"ls"},"agent_id":"b1","cwd":"/x/proj"}'
+expect .status idle "tools de un subagente en segundo plano no marcan working"
+run '{"hook_event_name":"Notification","notification_type":"idle_prompt","cwd":"/x/proj"}'
+expect .event Stop "idle_prompt no pisa el Stop (sigue siendo listo)"
+
+run '{"hook_event_name":"UserPromptSubmit","cwd":"/x/proj"}'
 run '{"hook_event_name":"Stop","cwd":"/x/proj"}'
 expect .status idle "Stop → idle"
 expect .agents 0 "Stop resetea agentes"

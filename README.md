@@ -13,7 +13,9 @@ session, without switching tabs**.
 - **One column per iTerm tab running Claude Code**, in iTerm's tab order. The session key shows the
   session name, its state (blue = working, orange = waiting for you, green = idle / "done", red = error),
   the current tool (`$ npm test`, `Header.tsx`), the permission mode (`P` plan, `A` acceptEdits…) and
-  how many subagents are running (`×3`).
+  how many subagents are running (`×3`). It also tells apart a turn that finished ("done", plus
+  `bg ×2` if background tasks are still running), one you interrupted, a context compaction in
+  progress, and why a turn failed (usage limit, server error, expired login…).
 - **When Claude asks something** the key tells you *what* (a permission for `$ npm test`, plan approval,
   a question), the column blinks, and the **1 / 2 / 3 keys** below answer it: `yes / always / no` for
   permissions, `auto / manual / tell` for plans, `option 1/2/3` for questions. Key 2 even shows the
@@ -34,10 +36,10 @@ session, without switching tabs**.
 
 | Source | Used for |
 |---|---|
-| `~/.claude/sessions/<pid>.json` — written by Claude Code itself | busy/idle status and session name without any hook |
+| `~/.claude/sessions/<pid>.json` — written by Claude Code itself | busy / waiting / idle status and session name without any hook; also catches prompts answered in the terminal |
 | `ps` — `claude` processes per tty | which iTerm sessions actually run Claude, so a key never outlives its session |
 | `it2` — the CLI bundled with iTerm2 ≥ 3.7 | list sessions/tabs, focus a pane, send keystrokes to a specific session |
-| `hooks/claude-deck-status` — a Claude Code hook | *waiting* states with detail: which tool, which file, which question; permission mode, model, subagents, errors |
+| `hooks/claude-deck-status` — a Claude Code hook | *waiting* states with detail: which tool, which file, which question; permission mode, model, effort, subagents, background tasks, compaction, interrupts, errors |
 
 The hook writes one small JSON per session to `~/.local/state/claude-deck/sessions/`; the plugin
 watches that directory and re-derives the key layout in [`plugin/src/logic.ts`](plugin/src/logic.ts)
@@ -46,7 +48,10 @@ watches that directory and re-derives the key layout in [`plugin/src/logic.ts`](
 ## Requirements
 
 - macOS, **iTerm2 ≥ 3.7** with the Python API enabled (Settings → General → Magic), Stream Deck app ≥ 7.1.
-- Claude Code (any recent version), `jq` (`brew install jq`).
+- Claude Code (any recent version), `jq` (`brew install jq`). Two details need newer releases and
+  are registered only when the installed version supports them: model switches (≥ 2.1.251) and
+  interrupted turns (≥ 2.1.335). After updating Claude Code, tap **Setup** (or re-run
+  `hooks/install.sh`) to pick them up.
 - For building: Node ≥ 24.
 
 ## Install
@@ -83,19 +88,20 @@ the Claude Code OAuth token from your keychain (read-only); macOS may ask once.
 | ⇧⇥ mode | Shift+Tab to the active session (cycles Claude's permission mode). |
 | Info | Model, mode, subagents, API-equivalent cost of the session (from the transcript), folder. |
 | View | Shows the current view; tap to cycle Focus → Standard → Dense (pauses auto-switch 10 min). |
-| Setup | Checks hooks, `jq`, `it2`, Automation permission, iTerm API, running sessions. Tap to install the hook. |
+| Setup | Checks hooks, `jq`, `it2`, Automation permission, iTerm API, running sessions. Tap to install or update the hook registration. |
 | Usage | 5-hour window with countdown; tap for the 7-day window. |
 | ◀ / ▶ | Previous / next iTerm tab (available action, not in the default profiles). |
 
-Deep links for scripts: `open "streamdeck://plugins/message/com.pabloalaniz.claude-iterm-deck/switch/dense"`
-(`switch/<focus|standard|dense>`, `select/<n>`, `refresh`).
+Deep links for scripts: `open "streamdeck://plugins/message/com.pabloalaniz.claude-iterm-deck/switch/dense?streamdeck=hidden"`
+(`switch/<focus|standard|dense>`, `select/<n>`, `refresh`). `?streamdeck=hidden` makes it a passive
+deep link: the Stream Deck window is not brought to the front.
 
 ## Development
 
 ```bash
 cd plugin
 npm run watch            # rebuild + restart on change
-npm test                 # logic (node:test) + hook (bash fixtures)
+npm test                 # logic + render (node:test), hook and installer (bash fixtures)
 npm run pack             # dist/*.streamDeckPlugin
 ../scripts/simulate.sh demo   # fake states on the deck; `clear` to restore
 tail -f com.pabloalaniz.claude-iterm-deck.sdPlugin/logs/*.log
@@ -115,6 +121,8 @@ this project borrowed from each, and where its design differs.
   Automation to Stream Deck (System Settings → Privacy & Security → Automation).
 - **State does not change**: `cat ~/.local/state/claude-deck/sessions/*.json`; restart the Claude
   session (hooks load at start) and check `jq .hooks ~/.claude/settings.json`.
+- **`Unknown hook event … was ignored` when Claude Code starts**: the hook was registered by a newer
+  Claude Code than the one running. Update Claude Code, or remove that event from `settings.json`.
 - **Undo everything**: `hooks/install.sh --uninstall`, `npx streamdeck unlink com.pabloalaniz.claude-iterm-deck`,
   delete the profiles from the Stream Deck app.
 
@@ -135,7 +143,9 @@ está haciendo Claude, y teclas que responden sus prompts **en la sesión correc
 
 - **Una columna por tab de iTerm** con Claude Code, en el orden de iTerm. La tecla de sesión muestra
   nombre, estado (azul working, naranja esperando, verde idle/"listo", rojo error), el tool actual,
-  el modo de permisos (`P` plan, `A` acceptEdits…) y los subagentes (`×3`).
+  el modo de permisos (`P` plan, `A` acceptEdits…) y los subagentes (`×3`). También distingue un
+  turno terminado ("listo", con `bg ×2` si quedan tareas en segundo plano), uno interrumpido, una
+  compactación en curso y el motivo de un error (límite de uso, error del servidor, login vencido…).
 - **Cuando Claude pregunta**, la tecla dice *qué* (permiso para `$ npm test`, aprobar plan, una
   pregunta), la columna parpadea y las teclas **1 / 2 / 3** responden: `sí / siempre / no` para
   permisos, `auto / manual / decir` para planes, `op. 1/2/3` para preguntas. La tecla 2 muestra la

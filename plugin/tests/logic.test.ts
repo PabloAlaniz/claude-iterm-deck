@@ -5,6 +5,7 @@ import {
   ago,
   cleanTitle,
   deriveSlots,
+  errorLabel,
   modeBadge,
   orphanHookFiles,
   pickSelected,
@@ -150,5 +151,92 @@ describe("helpers", () => {
     const mk = (id: string, status: Slot["status"], ts: number) => ({ sessionId: id, status, ts }) as Slot;
     const out = prioritize([mk("A", "idle", 1), mk("B", "working", 2), mk("C", "waiting", 3)], 2, NOW);
     assert.deepEqual(out.map((s) => s.sessionId), ["B", "C"]);
+  });
+});
+
+describe("estado de Claude Code vs hook", () => {
+  it("sin hook, un waiting de Claude Code se muestra con su tipo", () => {
+    const [a] = deriveSlots(input({ ccFiles: [{ pid: 11, status: "waiting", waitingFor: "permission prompt" }] }));
+    assert.equal(a.status, "waiting");
+    assert.equal(a.kind, "permission");
+    const [b] = deriveSlots(input({ ccFiles: [{ pid: 11, status: "waiting", waitingFor: "input needed" }] }));
+    assert.equal(b.kind, "question");
+  });
+
+  it("prompt respondido en la terminal: busy más nuevo que el waiting del hook → working", () => {
+    const [a] = deriveSlots(
+      input({
+        hookFiles: [hook("A", { status: "waiting", kind: "permission", detail: "$ npm test", suggestion: "Bash(npm:*)", ts: sec(60_000) })],
+        ccFiles: [{ pid: 11, status: "busy", statusUpdatedAt: NOW - 5000 }],
+      }),
+    );
+    assert.equal(a.status, "working");
+    assert.equal(a.detail, "$ npm test"); // lo que se aprobó es lo que está corriendo
+    assert.equal(a.suggestion, "");
+  });
+
+  it("un busy anterior al waiting del hook no lo pisa", () => {
+    const [a] = deriveSlots(
+      input({
+        hookFiles: [hook("A", { status: "waiting", kind: "permission", ts: sec(5000) })],
+        ccFiles: [{ pid: 11, status: "busy", statusUpdatedAt: NOW - 60_000 }],
+      }),
+    );
+    assert.equal(a.status, "waiting");
+    assert.equal(a.kind, "permission");
+  });
+
+  it("diálogo sin evento de hook: waiting de Claude Code más nuevo que el working del hook", () => {
+    const [a] = deriveSlots(
+      input({
+        hookFiles: [hook("A", { status: "working", kind: "tool", detail: "$ curl x", ts: sec(60_000) })],
+        ccFiles: [{ pid: 11, status: "waiting", waitingFor: "sandbox request", statusUpdatedAt: NOW - 5000 }],
+      }),
+    );
+    assert.equal(a.status, "waiting");
+    assert.equal(a.kind, "permission");
+    assert.equal(a.detail, "");
+  });
+});
+
+describe("campos nuevos del hook", () => {
+  it("compacting se muestra como working / compactando mientras es reciente", () => {
+    const [a] = deriveSlots(input({ hookFiles: [hook("A", { status: "idle", compacting: true, ts: sec(5000) })] }));
+    assert.equal(a.status, "working");
+    assert.equal(a.detail, "compactando");
+    const [old] = deriveSlots(input({ hookFiles: [hook("A", { status: "idle", compacting: true, ts: sec(11 * 60_000) })] }));
+    assert.equal(old.status, "idle");
+  });
+
+  it("un idle de Claude Code posterior al PreCompact gana (PostCompact perdido)", () => {
+    const [a] = deriveSlots(
+      input({
+        hookFiles: [hook("A", { status: "working", compacting: true, ts: sec(60_000) })],
+        ccFiles: [{ pid: 11, status: "idle", statusUpdatedAt: NOW - 5000 }],
+      }),
+    );
+    assert.equal(a.status, "idle");
+    assert.equal(a.detail, "");
+  });
+
+  it("effort, tareas en segundo plano y título de sesión", () => {
+    const [a] = deriveSlots(
+      input({
+        ccFiles: [],
+        hookFiles: [hook("A", { status: "idle", event: "Stop", effort: "high", background: 2, title: "mi sesión" })],
+      }),
+    );
+    assert.equal(a.effort, "high");
+    assert.equal(a.background, 2);
+    assert.equal(a.project, "mi sesión");
+    const [w] = deriveSlots(input({ hookFiles: [hook("A", { status: "working", background: 2 })] }));
+    assert.equal(w.background, 0); // sólo tiene sentido con la sesión libre
+  });
+
+  it("errorLabel traduce los tipos de StopFailure y deja pasar los desconocidos", () => {
+    assert.equal(errorLabel("rate_limit"), "límite de uso");
+    assert.equal(errorLabel("server_error"), "error del servidor");
+    assert.equal(errorLabel("unknown"), "");
+    assert.equal(errorLabel("exit 1"), "");
   });
 });

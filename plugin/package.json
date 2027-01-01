@@ -9,7 +9,7 @@
     "link": "streamdeck link com.pabloalaniz.claude-iterm-deck.sdPlugin",
     "restart": "streamdeck restart com.pabloalaniz.claude-iterm-deck",
     "typecheck": "tsc --noEmit",
-    "test": "node --test 'tests/**/*.test.ts' && ../tests/hook.test.sh",
+    "test": "node --import ./tests/resolve-ts.mjs --test 'tests/**/*.test.ts' && ../tests/hook.test.sh && ../tests/install.test.sh",
     "profiles": "node ../profile/build-profile.mjs --out com.pabloalaniz.claude-iterm-deck.sdPlugin",
     "icons": "node tools/make-icons.mjs",
     "validate": "streamdeck validate com.pabloalaniz.claude-iterm-deck.sdPlugin",

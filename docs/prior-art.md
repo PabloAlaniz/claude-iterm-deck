@@ -18,8 +18,8 @@ all of them; this page credits those ideas and explains where our design goes a 
 
 - **`~/.claude/sessions/<pid>.json` as a base source** of status and session name (JulienCr).
 - **Permission mode, model, `transcript_path` and `permission_suggestions`** from the hook payloads, and
-  the `SubagentStart/Stop`, `TaskCreated/Completed`, `PostToolUseFailure`, `PermissionDenied`,
-  `Elicitation` events (agentsd, mark-mucchetti).
+  the `SubagentStart/Stop`, `PostToolUseFailure`, `PermissionDenied`, `Elicitation` events
+  (agentsd, mark-mucchetti).
 - **Error state** from `StopFailure`, and the "done vs idle" distinction with an elapsed-time hint
   (mark-mucchetti).
 - **Long-press** on a key (clear / escalate) and a **setup / hook-check key** (JulienCr).

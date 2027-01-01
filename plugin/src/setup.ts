@@ -7,11 +7,15 @@ import { IT2_PATH, listSessions, osascript } from "./iterm";
 
 const execFileAsync = promisify(execFile);
 
-/** Eventos que el hook debe tener registrados (mismo listado que hooks/install.sh). */
+/**
+ * Eventos que el hook debe tener registrados (mismo listado que hooks/install.sh). Los que
+ * dependen de la versión de Claude Code (PostModelSwitch, Interrupt) los decide install.sh y
+ * no se exigen acá.
+ */
 export const HOOK_EVENTS = [
   "SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolBatch", "PostToolUseFailure",
   "PermissionRequest", "PermissionDenied", "Elicitation", "ElicitationResult", "Notification",
-  "SubagentStart", "SubagentStop", "TaskCreated", "TaskCompleted", "Stop", "StopFailure", "SessionEnd",
+  "SubagentStart", "SubagentStop", "PreCompact", "PostCompact", "Stop", "StopFailure", "SessionEnd",
 ];
 const HOOK_NAME = "claude-deck-status";
 

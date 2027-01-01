@@ -31,7 +31,9 @@ out="$(printf '%s' "$input" | "$JQ" -c --arg uuid "$uuid" --argjson prev "$prev"
      elif $t == "ExitPlanMode" then "Aprobar plan"
      else $t end) | .[0:90];
   def msg: ((.message // "") | .[0:90]);
-  def agents: ($prev.agents // 0);
+  # Los eventos que ocurren dentro de un subagente traen agent_id (y el model/effort del subagente).
+  def in_subagent: ((.agent_id // "") != "");
+  def ids: ($prev.agent_ids // []);
   def base($status; $kind; $detail):
     {
       iterm_session_id: $uuid,
@@ -44,42 +46,77 @@ out="$(printf '%s' "$input" | "$JQ" -c --arg uuid "$uuid" --argjson prev "$prev"
       claude_session_id: (.session_id // $prev.claude_session_id // ""),
       transcript_path: (.transcript_path // $prev.transcript_path // ""),
       permission_mode: (.permission_mode // $prev.permission_mode // ""),
-      model: (.model // $prev.model // ""),
+      model: ((if in_subagent then null else .model end) // $prev.model // ""),
+      effort: ((if in_subagent then null else .effort.level? end) // $prev.effort // ""),
+      title: (.session_title // $prev.title // ""),
       suggestion: "",
       error: "",
-      agents: agents,
+      agent_ids: ids,
+      agents: (ids | length),
+      background: 0,
+      compacting: false,
       ts: (now | floor)
     };
+  # Evento que no cambia el estado: conserva status/kind/detail, el evento que lo causó y su hora.
+  def keep:
+    base(($prev.status // "working"); ($prev.kind // ""); ($prev.detail // ""))
+    | .suggestion = ($prev.suggestion // "") | .error = ($prev.error // "")
+    | .background = ($prev.background // 0) | .compacting = ($prev.compacting // false)
+    | .event = ($prev.event // .event) | .ts = ($prev.ts // .ts);
+  def set_agents($list): .agent_ids = $list | .agents = ($list | length);
+  # Regla que Claude sugiere para "permitir siempre"; si sólo sugiere un cambio de modo, ese modo.
+  def suggestion:
+    (.permission_suggestions // []) as $s |
+    ([$s[] | select((.type // "addRules") == "addRules" and (.behavior // "allow") == "allow")][0] // null) as $rule |
+    ([$s[] | select(.type == "setMode")][0] // null) as $mode |
+    if $rule then ($rule.rules // []) | map((.toolName // "") + (if .ruleContent then "(" + .ruleContent + ")" else "" end)) | join(", ")
+    elif $mode then "modo " + ($mode.mode // "")
+    else "" end;
   . as $in |
   (.hook_event_name // "") as $e |
   (.tool_name // "") as $tool |
   if $e == "SessionEnd" then "DELETE"
-  elif $e == "SessionStart" then base("idle"; ""; "") | .agents = 0
-  elif $e == "UserPromptSubmit" then base("working"; ""; "") | .agents = 0
-  elif $e == "PreToolUse" then
-    (if $tool == "AskUserQuestion" then base("waiting"; "question"; summary)
-     elif $tool == "ExitPlanMode" then base("waiting"; "plan"; summary)
-     else base("working"; "tool"; summary) end)
-  elif $e == "PostToolUse" then base("working"; "tool"; summary)
-  elif $e == "PostToolUseFailure" then base("working"; "tool"; "✗ " + summary) | .error = (($in.error // "") | .[0:90])
+  elif $e == "SessionStart" then
+    # source=compact llega tras compactar (también a mitad de un turno): no es un arranque.
+    if .source == "compact" then keep | .compacting = false
+    else base("idle"; ""; "") | set_agents([]) end
+  elif $e == "UserPromptSubmit" then base("working"; ""; "")
+  elif $e == "PreToolUse" or $e == "PostToolUse" or $e == "PostToolUseFailure" then
+    # Un subagente en segundo plano sigue usando tools después del Stop: la sesión sigue libre.
+    if in_subagent and $prev.status == "idle" and ($e != "PreToolUse" or ($tool != "AskUserQuestion" and $tool != "ExitPlanMode")) then keep
+    elif $e == "PreToolUse" then
+      (if $tool == "AskUserQuestion" then base("waiting"; "question"; summary)
+       elif $tool == "ExitPlanMode" then base("waiting"; "plan"; summary)
+       else base("working"; "tool"; summary) end)
+    elif $e == "PostToolUse" then base("working"; "tool"; summary)
+    else base("working"; "tool"; "✗ " + summary) | .error = (($in.error // "") | .[0:90]) end
   elif $e == "PostToolBatch" or $e == "PermissionDenied" or $e == "ElicitationResult" then base("working"; ""; "")
-  elif $e == "PermissionRequest" then
-    base("waiting"; "permission"; summary)
-    | .suggestion = ((($in.permission_suggestions // []) | .[0] // {}) as $s
-        | ($s.rules // []) | map((.toolName // "") + (if .ruleContent then "(" + .ruleContent + ")" else "" end)) | join(", "))
-  elif $e == "Elicitation" then base("waiting"; "question"; (msg | if . == "" then (.server_name // "MCP") else . end))
+  elif $e == "PermissionRequest" then base("waiting"; "permission"; summary) | .suggestion = ($in | suggestion)
+  elif $e == "Elicitation" then base("waiting"; "question"; (msg | if . == "" then ($in.server_name // "MCP") else . end))
   elif $e == "Notification" then
     (.notification_type // "") as $n |
-    if $n == "permission_prompt" then base("waiting"; "permission"; msg)
-    elif $n == "elicitation_dialog" then base("waiting"; "question"; msg)
-    elif $n == "idle_prompt" then base("idle"; ""; "")
+    # Los avisos llegan segundos después del evento que ya dejó el detalle (comando, regla, pregunta): no pisarlo.
+    if $n == "permission_prompt" then
+      (if $prev.status == "waiting" and $prev.kind == "permission" then keep else base("waiting"; "permission"; msg) end)
+    elif $n == "elicitation_dialog" or $n == "elicitation_url_dialog" then
+      (if $prev.status == "waiting" and $prev.kind == "question" then keep else base("waiting"; "question"; msg) end)
+    elif $n == "idle_prompt" then
+      (if $prev.status == "idle" then keep else base("idle"; ""; "") end)
     else empty end
-  elif $e == "Stop" then base("idle"; ""; "") | .agents = 0
-  elif $e == "StopFailure" then base("error"; ""; (($in.error // "error") | .[0:90])) | .error = (($in.error // "") | .[0:90])
-  elif $e == "SubagentStart" or $e == "TaskCreated" then
-    base(($prev.status // "working"); ($prev.kind // ""); ($prev.detail // "")) | .agents = agents + 1
-  elif $e == "SubagentStop" or $e == "TaskCompleted" then
-    base(($prev.status // "working"); ($prev.kind // ""); ($prev.detail // "")) | .agents = ([agents - 1, 0] | max)
+  elif $e == "Stop" then
+    # background_tasks: trabajo en segundo plano que puede despertar la sesión más tarde.
+    (.background_tasks // []) as $bg |
+    base("idle"; ""; "") | .background = ($bg | length)
+    | if ($bg | map(select(.type == "subagent" or .type == "teammate")) | length) > 0 then . else set_agents([]) end
+  elif $e == "StopFailure" then
+    base("error"; ""; (($in.last_assistant_message // $in.error_details // $in.error // "error") | .[0:90]))
+    | .error = (($in.error // "") | .[0:90])
+  elif $e == "Interrupt" then base("idle"; ""; "") | set_agents([])
+  elif $e == "PreCompact" then keep | .compacting = true | .event = $e | .ts = (now | floor)
+  elif $e == "PostCompact" then keep | .compacting = false | .event = $e | .ts = (now | floor)
+  elif $e == "PostModelSwitch" then keep | .model = ($in.to_model // .model)
+  elif $e == "SubagentStart" then keep | set_agents((ids + [$in.agent_id // "?"]) | unique)
+  elif $e == "SubagentStop" then keep | set_agents(ids - [$in.agent_id // "?"])
   else empty end
 ' 2>/dev/null)"
 

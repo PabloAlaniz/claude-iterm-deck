@@ -10,7 +10,7 @@ import streamDeck from "@elgato/streamdeck";
 
 import { activateIterm, cycleTab, sendShiftTab, sendText } from "../iterm";
 import { renderSetup, renderStatic } from "../render";
-import { installHooks, missingHookEvents, runChecks } from "../setup";
+import { installHooks, runChecks } from "../setup";
 import { store } from "../state";
 import { currentView, isAuto, nextView, setCurrent, switchTo, type View } from "../views";
 import { resolveSlot } from "./answer";
@@ -137,10 +137,14 @@ export class SetupAction extends SingletonAction {
   override async onWillAppear(ev: WillAppearEvent): Promise<void> {
     await this.check(ev);
   }
-  /** Tap: si faltan hooks los instala (hook empaquetado con el plugin) y vuelve a comprobar. */
+  /**
+   * Tap: registra el hook empaquetado con el plugin y vuelve a comprobar. Se corre siempre: el
+   * instalador es idempotente (no toca settings.json si no hay cambios) y así suma los eventos
+   * que aparecen al actualizar el plugin o Claude Code.
+   */
   override onKeyDown(ev: KeyDownEvent): Promise<void> {
     return run(ev, async () => {
-      if (missingHookEvents().length) streamDeck.logger.info(`setup: ${await installHooks()}`);
+      streamDeck.logger.info(`setup: ${await installHooks()}`);
       await this.check(ev);
     });
   }

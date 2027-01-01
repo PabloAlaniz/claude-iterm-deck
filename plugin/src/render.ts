@@ -1,4 +1,4 @@
-import { ago, modeBadge, shortModel, type Kind, type Slot, type Status } from "./logic";
+import { ago, errorLabel, modeBadge, shortModel, type Kind, type Slot, type Status } from "./logic";
 
 /** Paleta por estado: fondo, texto, punto. */
 const COLORS: Record<Status, { bg: string; fg: string; dot: string }> = {
@@ -123,12 +123,13 @@ export function renderTab(slot: Slot | undefined, index: number, opts: RenderOpt
   } else if (slot.status === "error") {
     body += lines(name, 50, 0, 17, c.fg, 600);
     body += lines(["error"], 78, 0, 20, c.fg, 700);
-    body += lines(wrap(slot.error || slot.detail, 16, 2), 102, 18, 14, c.fg, 400, 0.9);
+    body += lines(wrap(errorLabel(slot.error) || slot.detail || slot.error, 16, 2), 102, 18, 14, c.fg, 400, 0.9);
   } else {
     body += lines(name, name.length === 1 ? 78 : 66, 24, 20, c.fg, 600);
     let foot: string;
     if (slot.status === "working") foot = slot.detail ? wrap(slot.detail, 18, 1)[0] : "working";
-    else if (isDone(slot, now)) foot = "listo";
+    else if (isDone(slot, now)) foot = slot.background > 0 ? `listo · bg ×${slot.background}` : "listo";
+    else if (slot.lastEvent === "Interrupt" && now - slot.ts * 1000 < DONE_MS) foot = "interrumpido";
     else foot = (now - slot.ts * 1000 > AGO_AFTER_MS && ago(slot.ts, now)) || "idle";
     body += text(72, 128, 13, c.fg, foot, { opacity: 0.8 });
   }
@@ -164,6 +165,7 @@ export function renderInfo(slot: Slot | undefined, opts: RenderOpts = {}): strin
   const c = palette(slot, opts);
   const rows: [string, string][] = [];
   if (slot.model) rows.push(["modelo", shortModel(slot.model)]);
+  if (slot.effort) rows.push(["esfuerzo", slot.effort]);
   rows.push(["modo", slot.permissionMode || "default"]);
   if (slot.agents) rows.push(["agentes", String(slot.agents)]);
   if (opts.cost) rows.push(["costo", opts.cost]);
